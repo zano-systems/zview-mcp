@@ -4,7 +4,7 @@ dynamic = ["version"]
 description = "An MCP server that lets an agent observe a Zephyr target through zview"
 requires-python = ">=3.10"
 license = "Apache-2.0"
-dependencies = ["zview>=0.30.1,<0.31", "mcp>=2.3,<3"]
+dependencies = ["zview>=0.30.1,<0.31", "mcp>=2.3,<3", "typing_extensions>=4.12"]
 
 [project.scripts]
 zview-mcp = "zview_mcp.server:main"

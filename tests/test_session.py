@@ -35,5 +35,5 @@ def test_a_line_naming_an_unknown_group_keeps_the_selection():
 def test_a_group_never_read_has_no_age():
     answer = _session().answer(("heaps",), rows=[])
 
-    assert answer["session"]["age_s"] == {"heaps": None}
+    assert answer["session"]["frame_last_read_s"] == {"heaps": None}
     assert "clamped" not in answer

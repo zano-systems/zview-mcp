@@ -13,6 +13,7 @@ from zview.api import BY_KEY, Selection, add_target_arguments, target_from_args
 
 from zview_mcp import __version__, limits
 from zview_mcp import fields as row_fields
+from zview_mcp.answers import HistoryAnswer, RowsAnswer, SelectAnswer, StatusAnswer
 from zview_mcp.session import Session
 
 server = MCPServer(
@@ -41,7 +42,7 @@ def _rows(group: str) -> list:
 
 
 @server.tool()
-def zview_status() -> dict:
+def zview_status() -> StatusAnswer:
     """
     The session: a live target or a recording, the poll's status and last fault,
     the groups found, what the build's Kconfig leaves out, and recent faults.
@@ -58,7 +59,7 @@ def zview_status() -> dict:
 
 
 @server.tool()
-def zview_select(match: str) -> dict:
+def zview_select(match: str) -> SelectAnswer:
     """
     Read only the rows a pattern line matches, as zview's --match and / take it:
     GLOB for every group, GROUP:GLOB for one group in their place, !GLOB or
@@ -75,7 +76,7 @@ def zview_rows(
     match: str | None = None,
     fields: list[str] | None = None,
     limit: int | None = None,
-) -> dict:
+) -> RowsAnswer:
     """
     The latest rows of one group (threads, heaps, semaphores, mutexes, msgqs,
     mem_slabs, workqs, timers) as zview reads them. 'match' narrows them with a
@@ -103,7 +104,7 @@ def zview_history(
     name: str,
     fields: list[str] | None = None,
     last: int | None = None,
-) -> dict:
+) -> HistoryAnswer:
     """
     One row's samples over its last frames, oldest first, from the frames the
     poll read. 'fields' as in zview_rows.

@@ -46,7 +46,7 @@ class Session:
             "is_live": self.core.is_live,
             "status": self.core.status.value,
             "last_fault": self.core.last_fault,
-            "age_s": ages,
+            "frame_last_read_s": ages,
             "selection": self.core.selection.pattern_line(),
         }
         held = {"clamped": clamped} if clamped else {}

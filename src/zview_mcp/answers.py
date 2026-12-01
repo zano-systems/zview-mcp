@@ -1,0 +1,59 @@
+# Copyright (c) 2026 Paulo Santos (@wkhadgar)
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The shape of each tool's answer, published as its output schema."""
+
+from typing import Annotated, Any, Literal
+
+from pydantic import Field
+from typing_extensions import NotRequired, TypedDict
+
+
+class SessionState(TypedDict):
+    """How fresh an answer is, and whether the target is still reachable."""
+
+    is_live: Annotated[bool, Field(description="A target is read, not a recording.")]
+    status: Annotated[
+        Literal["idle", "polling", "lost", "ended"],
+        Field(description="lost: the target stopped answering. ended: the recording ran out."),
+    ]
+    last_fault: Annotated[str | None, Field(description="The poll's latest fault, if any.")]
+    frame_last_read_s: Annotated[
+        dict[str, float | None],
+        Field(
+            description="Per group in the answer, seconds since its latest frame was read, "
+            "null if never read. It keeps growing once the target is lost."
+        ),
+    ]
+    selection: Annotated[str, Field(description="The pattern line in force.")]
+
+
+class StatusAnswer(TypedDict):
+    session: SessionState
+    groups: list[str]
+    missing: list[str]
+    recent_faults: list[str]
+    frames_read: int
+    period_s: float | None
+
+
+class SelectAnswer(TypedDict):
+    session: SessionState
+    warnings: list[str]
+
+
+class RowsAnswer(TypedDict):
+    session: SessionState
+    group: str
+    rows: list[dict[str, Any]]
+    total: int
+    clamped: NotRequired[dict[str, float]]
+
+
+class HistoryAnswer(TypedDict):
+    session: SessionState
+    group: str
+    name: str
+    samples: list[dict[str, Any]]
+    clamped: NotRequired[dict[str, float]]
