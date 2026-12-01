@@ -5,6 +5,7 @@
 """An MCP server that lets an agent observe a Zephyr target through zview."""
 
 import sys
+import threading
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -31,13 +32,17 @@ server = MCPServer(
     ),
 )
 
-# The target open now, if any.
+# The target open now, if any, and the lock an open replaces it under.
 _open: Session | None = None
+_opening = threading.Lock()
 
 
 def _session() -> Session:
     if _open is None:
-        raise ToolError("No target is open. Call zview_open first.")
+        raise ToolError(
+            "No target is open: the server starts with none, and a restart closes it. "
+            "Call zview_open first."
+        )
     return _open
 
 
@@ -52,6 +57,14 @@ def _rows(session: Session, group: str) -> list:
     kind = _kind(group)
     latest = session.core.frames.latest(group, session.core.selection)
     return [info for info in latest if kind.listed(info)]
+
+
+def _json(kind, info) -> dict:
+    """A row as zview writes it, with a heap's chunk map folded into runs."""
+    row = kind.to_json(info)
+    if row.get("chunks"):
+        row["chunks"] = row_fields.runs(row["chunks"])
+    return row
 
 
 def _status(session: Session) -> StatusAnswer:
@@ -101,11 +114,12 @@ def zview_open(
         "usage_window": usage_window,
         "match": match,
     }
-    if _open is not None:
-        _open.close()
-        _open = None
-    _open = Session.open(arguments)
-    return _status(_open)
+    with _opening:
+        if _open is not None:
+            _open.close()
+            _open = None
+        _open = Session.open(arguments)
+        return _status(_open)
 
 
 @server.tool()
@@ -142,14 +156,15 @@ def zview_rows(
     mem_slabs, workqs, timers) as zview reads them. 'match' narrows them with a
     pattern line without changing what is read. 'fields' keeps only those fields,
     dotted for nested ones such as runtime.cpu, and 'line' and 'glance' for
-    zview's summary. Rows the selection does not read are not listed.
+    zview's summary. Rows the selection does not read are not listed. A heap's
+    'chunks' is null until zview_detail reads it in full.
     """
     session = _session()
     kind = _kind(group)
     count, clamped = limits.ROWS.apply(limit)
     narrowed = None if match is None else Selection().with_pattern_line(match)
     rows = [
-        kind.to_json(info)
+        _json(kind, info)
         for info in _rows(session, group)
         if narrowed is None or narrowed.reads(group, info.name)
     ]
@@ -176,7 +191,7 @@ def zview_history(
     row = next((info for info in _rows(session, group) if info.name == name), None)
     if row is None:
         raise ToolError(f"No row {name} in {group} that the selection reads.")
-    samples = [kind.to_json(info) for info in session.core.frames.of(group, row.address)]
+    samples = [_json(kind, info) for info in session.core.frames.of(group, row.address)]
     row_fields.check(samples, fields)
     shown = [row_fields.trim(sample, fields) for sample in samples[-int(count) :]]
     held = {"last": int(count)} if clamped else None
@@ -191,11 +206,13 @@ DETAILED = {"heaps": "chunks"}
 def zview_detail(group: str, name: str | None = None) -> DetailAnswer:
     """
     Read one row in full from the next frame on, as zview's detail views do, or
-    none with no name. Only heaps have one: their 'chunks' field, the chunk map in
-    address order, each chunk used or free with its size in bytes. A full read
-    costs one large read per frame, so one row at a time. A live target answers
-    after the next frame, so its rows already carry it. A recording reads every
-    heap in full anyway.
+    none with no name. Only heaps have one: their 'chunks' field, the chunk map
+    in address order as [used, size, count] runs of neighbouring chunks alike.
+    A chunk's size is in bytes and includes its header, while the heap's
+    free_bytes and allocated_bytes leave headers out. A full read costs one
+    large read per frame, so one row at a time. A live target answers once a
+    frame carrying it is in, so the rows read next already have it. A recording
+    reads every heap in full anyway.
     """
     session = _session()
     if group not in DETAILED:

@@ -8,7 +8,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from zview.api import Selection, Status
 
-from zview_mcp.session import Session
+from zview_mcp.session import Session, _translate
 
 
 def _session() -> Session:
@@ -39,6 +39,12 @@ def test_a_refused_open_names_zview_opens_arguments():
 
     with pytest.raises(ToolError, match="^argument runner: invalid choice: 'stlink'"):
         Session.open({"elf_file": "app.elf", "runner": "stlink"})
+
+
+def test_an_open_failure_names_zview_opens_arguments_where_zview_names_a_short_flag():
+    message = "Flash the build you are inspecting, or point -e at the image the target runs."
+
+    assert _translate(message).endswith("or point elf_file at the image the target runs.")
 
 
 def test_a_group_never_read_has_no_age():

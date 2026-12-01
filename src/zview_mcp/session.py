@@ -29,17 +29,33 @@ FLAGS = {
     "match": "--match",
 }
 
-# A flag as zview's messages write it, with or without its short form, such as -r/--runner.
-_FLAG_TEXT = re.compile(r"(?:-\w/)?(--[\w-]+)")
+# zview's short flags, as its messages may name them alone.
+_SHORT = {
+    "-e": "--elf-file",
+    "-d": "--build-dir",
+    "-r": "--runner",
+    "-t": "--runner-target",
+    "-i": "--input",
+}
+
+# A flag as zview's messages write it: long, with its short form (-r/--runner), or short alone.
+_FLAG_TEXT = re.compile(r"(?:-\w/)?(--[\w-]+)|(?<![\w-])(-[edrti])\b")
 _NAMES = {flag: name for name, flag in FLAGS.items()}
+
+
+def _translate(message: str) -> str:
+    """``message`` naming zview_open's arguments where it names zview's flags."""
+    message = re.sub(r"^(live|replay): ", "", message)
+    return _FLAG_TEXT.sub(
+        lambda m: _NAMES.get(m.group(1) or _SHORT[m.group(2)], m.group(0)), message
+    )
 
 
 class _ToolParser(argparse.ArgumentParser):
     """zview's target arguments, refused as a tool error naming zview_open's arguments."""
 
     def error(self, message: str):
-        message = re.sub(r"^(live|replay): ", "", message)
-        raise ToolError(_FLAG_TEXT.sub(lambda m: _NAMES.get(m.group(1), m.group(0)), message))
+        raise ToolError(_translate(message))
 
 
 class Session:
@@ -72,7 +88,7 @@ class Session:
             core = stack.enter_context(target.open(selection))
         except Exception as e:
             stack.close()
-            raise ToolError(f"Could not open the target: {e}") from e
+            raise ToolError(f"Could not open the target: {_translate(str(e))}") from e
         core.usage_window = args.usage_window
         session = cls(core, stack)
         session.pump.start()
