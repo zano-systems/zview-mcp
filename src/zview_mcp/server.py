@@ -12,7 +12,13 @@ from zview.api import BY_KEY, Selection
 
 from zview_mcp import __version__, limits
 from zview_mcp import fields as row_fields
-from zview_mcp.answers import HistoryAnswer, RowsAnswer, SelectAnswer, StatusAnswer
+from zview_mcp.answers import (
+    DetailAnswer,
+    HistoryAnswer,
+    RowsAnswer,
+    SelectAnswer,
+    StatusAnswer,
+)
 from zview_mcp.session import Session
 
 server = MCPServer(
@@ -175,6 +181,38 @@ def zview_history(
     shown = [row_fields.trim(sample, fields) for sample in samples[-int(count) :]]
     held = {"last": int(count)} if clamped else None
     return session.answer((group,), held, group=group, name=name, samples=shown)
+
+
+# The groups whose rows have a full read, and what it adds to them.
+DETAILED = {"heaps": "chunks"}
+
+
+@server.tool()
+def zview_detail(group: str, name: str | None = None) -> DetailAnswer:
+    """
+    Read one row in full from the next frame on, as zview's detail views do, or
+    none with no name. Only heaps have one: their 'chunks' field, the chunk map in
+    address order, each chunk used or free with its size in bytes. A full read
+    costs one large read per frame, so one row at a time. A live target answers
+    after the next frame, so its rows already carry it. A recording reads every
+    heap in full anyway.
+    """
+    session = _session()
+    if group not in DETAILED:
+        raise ToolError(f"Only {', '.join(DETAILED)} have a full read, not {group}.")
+    address = None
+    if name is not None:
+        row = next((info for info in _rows(session, group) if info.name == name), None)
+        if row is None:
+            raise ToolError(f"No row {name} in {group} that the selection reads.")
+        address = row.address
+
+    taken = session.pump.frames
+    session.core.detail(group, address)
+    # The frame in flight when the detail was set reads without it.
+    if session.core.is_live and session.core.is_polling:
+        session.pump.wait_for_frame(taken + 1, timeout=2.0)
+    return session.answer((group,), group=group, name=name)
 
 
 def main() -> int:

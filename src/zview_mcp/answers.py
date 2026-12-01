@@ -51,6 +51,12 @@ class RowsAnswer(TypedDict):
     clamped: NotRequired[dict[str, float]]
 
 
+class DetailAnswer(TypedDict):
+    session: SessionState
+    group: str
+    name: Annotated[str | None, Field(description="The row read in full, or null for none.")]
+
+
 class HistoryAnswer(TypedDict):
     session: SessionState
     group: str
