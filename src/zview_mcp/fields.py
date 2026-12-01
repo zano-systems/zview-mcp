@@ -1,0 +1,44 @@
+# Copyright (c) 2026 Paulo Santos (@wkhadgar)
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""A row trimmed to the fields asked for, dotted names reaching into nested ones."""
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+_MISSING = object()
+
+
+def _get(row: dict, path: list[str]):
+    value = row
+    for key in path:
+        if not isinstance(value, dict) or key not in value:
+            return _MISSING
+        value = value[key]
+    return value
+
+
+def trim(row: dict, fields: list[str] | None) -> dict:
+    """``row`` with only ``fields`` and its name, nested as it was. Every field without a list."""
+    if fields is None:
+        return row
+    trimmed: dict = {"name": row["name"]}
+    for field in fields:
+        path = field.split(".")
+        value = _get(row, path)
+        if value is _MISSING:
+            continue
+        node = trimmed
+        for key in path[:-1]:
+            node = node.setdefault(key, {})
+        node[path[-1]] = value
+    return trimmed
+
+
+def check(rows: list[dict], fields: list[str] | None) -> None:
+    """Raises ``ToolError`` for a field none of ``rows`` carries."""
+    if fields is None or not rows:
+        return
+    unknown = [f for f in fields if all(_get(r, f.split(".")) is _MISSING for r in rows)]
+    if unknown:
+        raise ToolError(f"No row has the field {', '.join(unknown)}.")
