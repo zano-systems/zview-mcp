@@ -32,6 +32,15 @@ def test_a_line_naming_an_unknown_group_keeps_the_selection():
     session.core.select.assert_not_called()
 
 
+def test_a_refused_open_names_zview_opens_arguments():
+    with pytest.raises(ToolError) as refused:
+        Session.open({"elf_file": "app.elf", "runner": "gdb"})
+    assert str(refused.value) == "requires runner and runner_target, or build_dir."
+
+    with pytest.raises(ToolError, match="^argument runner: invalid choice: 'stlink'"):
+        Session.open({"elf_file": "app.elf", "runner": "stlink"})
+
+
 def test_a_group_never_read_has_no_age():
     answer = _session().answer(("heaps",), rows=[])
 

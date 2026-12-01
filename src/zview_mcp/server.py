@@ -4,12 +4,11 @@
 
 """An MCP server that lets an agent observe a Zephyr target through zview."""
 
-import argparse
 import sys
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from zview.api import BY_KEY, Selection, add_target_arguments, target_from_args
+from zview.api import BY_KEY, Selection
 
 from zview_mcp import __version__, limits
 from zview_mcp import fields as row_fields
@@ -21,12 +20,19 @@ server = MCPServer(
     version=__version__,
     instructions=(
         "Observes a running Zephyr target, or a zview recording of one: its threads and "
-        "kernel objects as zview reads them. Start with zview_status. Every answer says "
+        "kernel objects as zview reads them. Start with zview_open. Every answer says "
         "how fresh it is under 'session': trust rows only while status is polling."
     ),
 )
 
-session: Session
+# The target open now, if any.
+_open: Session | None = None
+
+
+def _session() -> Session:
+    if _open is None:
+        raise ToolError("No target is open. Call zview_open first.")
+    return _open
 
 
 def _kind(group: str):
@@ -35,18 +41,14 @@ def _kind(group: str):
     return BY_KEY[group]
 
 
-def _rows(group: str) -> list:
+def _rows(session: Session, group: str) -> list:
     """The group's latest rows the selection reads, as zview lists them."""
     kind = _kind(group)
-    return [i for i in session.core.frames.latest(group, session.core.selection) if kind.listed(i)]
+    latest = session.core.frames.latest(group, session.core.selection)
+    return [info for info in latest if kind.listed(info)]
 
 
-@server.tool()
-def zview_status() -> StatusAnswer:
-    """
-    The session: a live target or a recording, the poll's status and last fault,
-    the groups found, what the build's Kconfig leaves out, and recent faults.
-    """
+def _status(session: Session) -> StatusAnswer:
     core = session.core
     return session.answer(
         core.groups,
@@ -59,6 +61,57 @@ def zview_status() -> StatusAnswer:
 
 
 @server.tool()
+def zview_open(
+    elf_file: str | None = None,
+    build_dir: str | None = None,
+    domain: str | None = None,
+    runner: str | None = None,
+    runner_target: str | None = None,
+    jlink_ip: str | None = None,
+    frequency: str | None = None,
+    recording: str | None = None,
+    period: float | None = None,
+    usage_window: int | None = None,
+    match: str | None = None,
+) -> StatusAnswer:
+    """
+    Open a target, as zview live takes it: the ELF and the probe (runner gdb,
+    jlink, nrfutil or pyocd, with its runner_target), or a build directory to
+    read them from, or a zview recording to replay. A live target is polled
+    every 'period' seconds (default 0.1). A recording starts paused. Opening
+    again closes the target open before. Answers as zview_status.
+    """
+    global _open
+    arguments = {
+        "elf_file": elf_file,
+        "build_dir": build_dir,
+        "domain": domain,
+        "runner": runner,
+        "runner_target": runner_target,
+        "jlink_ip": jlink_ip,
+        "frequency": frequency,
+        "recording": recording,
+        "period": period,
+        "usage_window": usage_window,
+        "match": match,
+    }
+    if _open is not None:
+        _open.close()
+        _open = None
+    _open = Session.open(arguments)
+    return _status(_open)
+
+
+@server.tool()
+def zview_status() -> StatusAnswer:
+    """
+    The session: a live target or a recording, the poll's status and last fault,
+    the groups found, what the build's Kconfig leaves out, and recent faults.
+    """
+    return _status(_session())
+
+
+@server.tool()
 def zview_select(match: str) -> SelectAnswer:
     """
     Read only the rows a pattern line matches, as zview's --match and / take it:
@@ -66,6 +119,7 @@ def zview_select(match: str) -> SelectAnswer:
     GROUP:!GLOB to skip, comma separated. '*' reads every row, 'heaps:*' only the
     heaps, '*, heaps:!*' all but them. A bad line leaves the selection as it was.
     """
+    session = _session()
     warnings = session.select(match)
     return session.answer((), warnings=list(warnings))
 
@@ -84,12 +138,13 @@ def zview_rows(
     dotted for nested ones such as runtime.cpu, and 'line' and 'glance' for
     zview's summary. Rows the selection does not read are not listed.
     """
+    session = _session()
     kind = _kind(group)
     count, clamped = limits.ROWS.apply(limit)
     narrowed = None if match is None else Selection().with_pattern_line(match)
     rows = [
         kind.to_json(info)
-        for info in _rows(group)
+        for info in _rows(session, group)
         if narrowed is None or narrowed.reads(group, info.name)
     ]
     row_fields.check(rows, fields)
@@ -109,9 +164,10 @@ def zview_history(
     One row's samples over its last frames, oldest first, from the frames the
     poll read. 'fields' as in zview_rows.
     """
+    session = _session()
     kind = _kind(group)
     count, clamped = limits.HISTORY.apply(last)
-    row = next((info for info in _rows(group) if info.name == name), None)
+    row = next((info for info in _rows(session, group) if info.name == name), None)
     if row is None:
         raise ToolError(f"No row {name} in {group} that the selection reads.")
     samples = [kind.to_json(info) for info in session.core.frames.of(group, row.address)]
@@ -121,28 +177,12 @@ def zview_history(
     return session.answer((group,), held, group=group, name=name, samples=shown)
 
 
-def main(argv: list[str] | None = None) -> int:
-    global session
-    parser = argparse.ArgumentParser(prog="zview-mcp", description=__doc__)
-    add_target_arguments(parser)
-    args = parser.parse_args(argv)
-    target, selection = target_from_args(parser, args)
-
+def main() -> int:
     try:
-        with target.open(selection) as core:
-            core.usage_window = args.usage_window
-            session = Session(core)
-            session.pump.start()
-            # A recording starts paused, and the agent moves it.
-            if core.is_live:
-                core.start(args.period)
-            try:
-                server.run("stdio")
-            finally:
-                session.pump.stop()
-    except Exception as e:
-        print(f"zview-mcp: {e}", file=sys.stderr)
-        return 1
+        server.run("stdio")
+    finally:
+        if _open is not None:
+            _open.close()
     return 0
 
 

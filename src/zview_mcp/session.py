@@ -4,20 +4,87 @@
 
 """The target this server is the frontend of."""
 
+import argparse
+import contextlib
+import re
 import time
 
 from mcp.server.mcpserver.exceptions import ToolError
-from zview.api import Core, Selection
+from zview.api import Core, Selection, add_target_arguments, target_from_args
 
 from zview_mcp.pump import EventPump
+
+# zview_open's arguments, and the flags zview live takes them as.
+FLAGS = {
+    "elf_file": "--elf-file",
+    "build_dir": "--build-dir",
+    "domain": "--domain",
+    "runner": "--runner",
+    "runner_target": "--runner-target",
+    "jlink_ip": "--jlink-ip",
+    "frequency": "--frequency",
+    "recording": "--input",
+    "period": "--period",
+    "usage_window": "--usage-window",
+    "match": "--match",
+}
+
+# A flag as zview's messages write it, with or without its short form, such as -r/--runner.
+_FLAG_TEXT = re.compile(r"(?:-\w/)?(--[\w-]+)")
+_NAMES = {flag: name for name, flag in FLAGS.items()}
+
+
+class _ToolParser(argparse.ArgumentParser):
+    """zview's target arguments, refused as a tool error naming zview_open's arguments."""
+
+    def error(self, message: str):
+        message = re.sub(r"^(live|replay): ", "", message)
+        raise ToolError(_FLAG_TEXT.sub(lambda m: _NAMES.get(m.group(1), m.group(0)), message))
 
 
 class Session:
     """The core, its event pump, and what every answer says about the session."""
 
-    def __init__(self, core: Core):
+    def __init__(self, core: Core, stack: contextlib.ExitStack | None = None):
         self.core = core
         self.pump = EventPump(core)
+        self._stack = stack
+
+    @classmethod
+    def open(cls, arguments: dict) -> "Session":
+        """
+        Open the target zview_open's ``arguments`` name, as zview live does, and
+        poll it if it is live. A recording starts paused.
+        """
+        argv = [
+            part
+            for name, value in arguments.items()
+            if value is not None
+            for part in (FLAGS[name], str(value))
+        ]
+        parser = _ToolParser(prog="zview_open", add_help=False)
+        add_target_arguments(parser)
+        args = parser.parse_args(argv)
+        target, selection = target_from_args(parser, args)
+
+        stack = contextlib.ExitStack()
+        try:
+            core = stack.enter_context(target.open(selection))
+        except Exception as e:
+            stack.close()
+            raise ToolError(f"Could not open the target: {e}") from e
+        core.usage_window = args.usage_window
+        session = cls(core, stack)
+        session.pump.start()
+        if core.is_live:
+            core.start(args.period)
+        return session
+
+    def close(self) -> None:
+        """Stop taking events, stop the poll and close the connection."""
+        self.pump.stop()
+        if self._stack is not None:
+            self._stack.close()
 
     def select(self, line: str) -> tuple[str, ...]:
         """
