@@ -314,6 +314,45 @@ def zview_poll(running: bool, period_s: float | None = None) -> StatusAnswer:
     return status
 
 
+def _live(session: Session, action: str) -> None:
+    if not session.core.is_live:
+        raise ToolError(f"A recording holds only the reads it was made with: it cannot {action}.")
+
+
+@server.tool()
+def zview_refresh() -> StatusAnswer:
+    """
+    Find the threads and kernel objects again, as the TUI's r does: zview walks
+    the threads found at discovery, so a thread created since appears only after
+    this. Live targets only.
+    """
+    session = _session()
+    _live(session, "refresh")
+    session.core.refresh()
+    return _status(session)
+
+
+@server.tool()
+def zview_reattach() -> StatusAnswer:
+    """
+    Reload the ELF and reconnect, as the TUI's R does, after a reflash or a lost
+    target. The history starts over, the poll restarts at its period, and no row
+    is read in full until zview_detail asks again. Live targets only.
+    """
+    session = _session()
+    _live(session, "reattach")
+    core = session.core
+    period = core.period
+    core.stop()
+    try:
+        core.reattach()
+    except Exception as e:
+        raise ToolError(f"Could not reattach: {e}") from e
+    if period is not None:
+        core.start(period)
+    return _status(session)
+
+
 # The groups whose rows have a full read, and what it adds to them.
 DETAILED = {"heaps": "chunks"}
 
