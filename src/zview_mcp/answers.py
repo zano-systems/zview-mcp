@@ -71,6 +71,34 @@ class DetailAnswer(TypedDict):
     name: Annotated[str | None, Field(description="The row read in full, or null for none.")]
 
 
+class WaitAnswer(TypedDict):
+    session: SessionState
+    group: str
+    outcome: Annotated[
+        Literal["matched", "timed_out", "lost", "ended"],
+        Field(
+            description="matched: rows are the ones meeting it. Otherwise rows are the named "
+            "rows as last read."
+        ),
+    ]
+    rows: list[dict[str, Any]]
+    frames_seen: Annotated[
+        int,
+        Field(
+            description="New frames checked. 0 on a timeout means no frame came in, so the "
+            "condition was never looked at."
+        ),
+    ]
+    elapsed_s: Annotated[float, Field(description="How long the wait took.")]
+    clamped: NotRequired[dict[str, float]]
+
+
+class StepAnswer(TypedDict):
+    session: SessionState
+    frames_read: Annotated[int, Field(description="The frames this step read.")]
+    clamped: NotRequired[dict[str, float]]
+
+
 class HistoryAnswer(TypedDict):
     session: SessionState
     group: str

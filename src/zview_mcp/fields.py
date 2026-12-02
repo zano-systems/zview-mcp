@@ -6,14 +6,15 @@
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-_MISSING = object()
+MISSING = object()
 
 
-def _get(row: dict, path: list[str]):
+def value_at(row: dict, field: str):
+    """The value of ``field`` in ``row``, dotted for a nested one, or ``MISSING``."""
     value = row
-    for key in path:
+    for key in field.split("."):
         if not isinstance(value, dict) or key not in value:
-            return _MISSING
+            return MISSING
         value = value[key]
     return value
 
@@ -25,8 +26,8 @@ def trim(row: dict, fields: list[str] | None) -> dict:
     trimmed: dict = {"name": row["name"]}
     for field in fields:
         path = field.split(".")
-        value = _get(row, path)
-        if value is _MISSING:
+        value = value_at(row, field)
+        if value is MISSING:
             continue
         node = trimmed
         for key in path[:-1]:

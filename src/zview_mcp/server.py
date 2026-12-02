@@ -6,10 +6,11 @@
 
 import sys
 import threading
+from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from zview.api import BY_KEY, Selection
+from zview.api import BY_KEY, Selection, Status
 
 from zview_mcp import __version__, limits
 from zview_mcp import fields as row_fields
@@ -20,8 +21,11 @@ from zview_mcp.answers import (
     RowsAnswer,
     SelectAnswer,
     StatusAnswer,
+    StepAnswer,
+    WaitAnswer,
 )
 from zview_mcp.session import Session
+from zview_mcp.waits import Condition, wait
 
 server = MCPServer(
     "zview",
@@ -227,6 +231,87 @@ def zview_history(
     shown = [row_fields.trim(sample, fields) for sample in samples[-int(count) :]]
     held = {"last": int(count)} if clamped else None
     return session.answer((group,), held, group=group, name=name, samples=shown)
+
+
+@server.tool()
+def zview_wait(
+    group: str,
+    field: str,
+    op: Literal["==", "!=", "<", "<=", ">", ">="],
+    value: int | float | bool | str | None,
+    match: str = "*",
+    fields: list[str] | None = None,
+    timeout_s: float | None = None,
+) -> WaitAnswer:
+    """
+    Block until a row of 'group' whose name the 'match' glob matches has 'field'
+    'op' 'value', checked on every frame the poll reads, or 'timeout_s' passes
+    (default 10, at most 60). Live, it listens to the poll. On a paused recording
+    it reads forward frame by frame, so it searches the capture. A null field
+    never meets an ordering. 'fields' as in zview_rows.
+    """
+    session = _session()
+    kind = _kind(group)
+    _check(group, [field, *(fields or [])])
+    timeout, clamped = limits.WAIT_S.apply(timeout_s)
+    condition = Condition(match, field, op, value)
+    outcome = wait(
+        session, condition, lambda: [_json(kind, i) for i in _rows(session, group)], timeout
+    )
+    held = {"timeout_s": timeout} if clamped else None
+    return session.answer(
+        (group,),
+        held,
+        group=group,
+        outcome=outcome.word,
+        rows=[row_fields.trim(row, fields) for row in outcome.rows],
+        frames_seen=outcome.frames_seen,
+        elapsed_s=outcome.elapsed_s,
+    )
+
+
+@server.tool()
+def zview_step(frames: int | None = None) -> StepAnswer:
+    """
+    Read the next 'frames' frames of a paused recording (default 1, at most 256),
+    or fewer if it ends. Live targets poll on their own.
+    """
+    session = _session()
+    core = session.core
+    if core.is_live:
+        raise ToolError("A live target polls on its own. zview_step moves a recording.")
+    if core.is_polling:
+        raise ToolError("The recording is playing. zview_poll(running=false) pauses it.")
+    count, clamped = limits.STEP.apply(frames)
+    read = 0
+    while read < count and core.status is not Status.ENDED:
+        core.poll()
+        read += 1
+    held = {"frames": int(count)} if clamped else None
+    return session.answer(core.groups, held, frames_read=read)
+
+
+@server.tool()
+def zview_poll(running: bool, period_s: float | None = None) -> StatusAnswer:
+    """
+    Start or stop the poll. Live, it reads a frame every 'period_s' seconds
+    (default the period it was opened with, 0 to 10). A recording plays to its
+    end as fast as it can, or pauses.
+    """
+    session = _session()
+    core = session.core
+    period, clamped = limits.PERIOD_S.apply(period_s)
+    if period_s is None and core.period is not None:
+        period = core.period
+    if not core.is_live:
+        period = 0.0
+    core.stop()
+    if running:
+        core.start(period)
+    status = _status(session)
+    if clamped:
+        status["clamped"] = {"period_s": period}
+    return status
 
 
 # The groups whose rows have a full read, and what it adds to them.
