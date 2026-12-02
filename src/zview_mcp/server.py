@@ -14,6 +14,7 @@ from zview.api import BY_KEY, Selection
 from zview_mcp import __version__, limits
 from zview_mcp import fields as row_fields
 from zview_mcp.answers import (
+    CatalogAnswer,
     DetailAnswer,
     HistoryAnswer,
     RowsAnswer,
@@ -57,6 +58,24 @@ def _rows(session: Session, group: str) -> list:
     kind = _kind(group)
     latest = session.core.frames.latest(group, session.core.selection)
     return [info for info in latest if kind.listed(info)]
+
+
+def _catalog(group: str) -> list[dict]:
+    """zview's fields for ``group``, with a heap's chunks as this server folds them."""
+    entries = _kind(group).catalog()
+    for entry in entries:
+        if group == "heaps" and entry["name"] == "chunks":
+            entry["type"] = "list[list] | None"
+            entry["meaning"] = (
+                "The chunk map in address order as [used, size, count] runs of neighbouring "
+                "chunks alike, each size in bytes with its header. Null unless zview_detail "
+                "reads the heap."
+            )
+    return entries
+
+
+def _check(group: str, fields: list[str] | None) -> None:
+    row_fields.check(fields, {entry["name"] for entry in _catalog(group)}, group)
 
 
 def _json(kind, info) -> dict:
@@ -123,6 +142,18 @@ def zview_open(
 
 
 @server.tool()
+def zview_catalog(group: str | None = None) -> CatalogAnswer:
+    """
+    Every field a row carries, per group or for one group: its type, its unit
+    (bytes, percent, ticks, count, address, seconds) and what it means. Read
+    the meaning before comparing numbers: runtime.cpu, for one, is a share of
+    the non-idle cycles, not of all cycles. Needs no open target.
+    """
+    groups = list(BY_KEY) if group is None else [_kind(group).key]
+    return {"groups": {key: _catalog(key) for key in groups}}
+
+
+@server.tool()
 def zview_status() -> StatusAnswer:
     """
     The session: a live target or a recording, the poll's status and last fault,
@@ -161,6 +192,7 @@ def zview_rows(
     """
     session = _session()
     kind = _kind(group)
+    _check(group, fields)
     count, clamped = limits.ROWS.apply(limit)
     narrowed = None if match is None else Selection().with_pattern_line(match)
     rows = [
@@ -168,7 +200,6 @@ def zview_rows(
         for info in _rows(session, group)
         if narrowed is None or narrowed.reads(group, info.name)
     ]
-    row_fields.check(rows, fields)
     shown = [row_fields.trim(row, fields) for row in rows[: int(count)]]
     held = {"limit": int(count)} if clamped else None
     return session.answer((group,), held, group=group, rows=shown, total=len(rows))
@@ -187,12 +218,12 @@ def zview_history(
     """
     session = _session()
     kind = _kind(group)
+    _check(group, fields)
     count, clamped = limits.HISTORY.apply(last)
     row = next((info for info in _rows(session, group) if info.name == name), None)
     if row is None:
         raise ToolError(f"No row {name} in {group} that the selection reads.")
     samples = [_json(kind, info) for info in session.core.frames.of(group, row.address)]
-    row_fields.check(samples, fields)
     shown = [row_fields.trim(sample, fields) for sample in samples[-int(count) :]]
     held = {"last": int(count)} if clamped else None
     return session.answer((group,), held, group=group, name=name, samples=shown)

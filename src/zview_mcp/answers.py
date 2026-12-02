@@ -51,6 +51,20 @@ class RowsAnswer(TypedDict):
     clamped: NotRequired[dict[str, float]]
 
 
+class CatalogEntry(TypedDict):
+    name: Annotated[str, Field(description="The field, dotted for a nested one.")]
+    type: str
+    unit: Annotated[
+        Literal["bytes", "percent", "ticks", "count", "address", "seconds"] | None,
+        Field(description="What the number counts, or null."),
+    ]
+    meaning: str
+
+
+class CatalogAnswer(TypedDict):
+    groups: Annotated[dict[str, list[CatalogEntry]], Field(description="Each group's fields.")]
+
+
 class DetailAnswer(TypedDict):
     session: SessionState
     group: str

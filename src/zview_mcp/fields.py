@@ -49,10 +49,19 @@ def runs(chunks: list[dict]) -> list[list]:
     return out
 
 
-def check(rows: list[dict], fields: list[str] | None) -> None:
-    """Raises ``ToolError`` for a field none of ``rows`` carries."""
-    if fields is None or not rows:
+def check(fields: list[str] | None, names: set[str], group: str) -> None:
+    """
+    Raises ``ToolError`` for a field that is neither one of ``names`` nor a
+    nested part holding some, as ``runtime`` holds ``runtime.cpu``.
+    """
+    if fields is None:
         return
-    unknown = [f for f in fields if all(_get(r, f.split(".")) is _MISSING for r in rows)]
+    unknown = [
+        field
+        for field in fields
+        if field not in names and not any(name.startswith(f"{field}.") for name in names)
+    ]
     if unknown:
-        raise ToolError(f"No row has the field {', '.join(unknown)}.")
+        raise ToolError(
+            f"{group} rows have no field {', '.join(unknown)}. zview_catalog lists their fields."
+        )

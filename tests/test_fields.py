@@ -29,6 +29,13 @@ def test_a_chunk_map_folds_neighbours_alike_into_runs_in_order():
     assert runs(chunks) == [[True, 16, 2], [False, 16, 1], [True, 16, 1], [False, 512, 1]]
 
 
-def test_a_field_no_row_has_is_refused_by_name():
-    with pytest.raises(ToolError, match="runtime.load"):
-        check([ROW], ["runtime.cpu", "runtime.load"])
+NAMES = {"name", "stack_size", "runtime.cpu", "runtime.is_active"}
+
+
+def test_a_nested_part_counts_as_a_field():
+    check(["runtime", "runtime.cpu", "stack_size"], NAMES, "threads")
+
+
+def test_a_field_the_catalog_lacks_is_refused_by_name():
+    with pytest.raises(ToolError, match="threads rows have no field runtime.load, run"):
+        check(["runtime.cpu", "runtime.load", "run"], NAMES, "threads")
