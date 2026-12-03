@@ -99,6 +99,22 @@ class StepAnswer(TypedDict):
     clamped: NotRequired[dict[str, float]]
 
 
+class SymbolAnswer(TypedDict):
+    session: SessionState
+    name: str
+    address: int
+    size: Annotated[int, Field(description="Its size in bytes.")]
+    type: Annotated[str, Field(description="Its type as C names it.")]
+    site: Annotated[list | None, Field(description="The source path and line it is declared at.")]
+    value: Annotated[
+        Any,
+        Field(
+            description="Decoded from its type: numbers, {value, name} for an enum, an address "
+            "for a pointer, objects for structs and unions, lists for arrays, text for char arrays."
+        ),
+    ]
+
+
 class HistoryAnswer(TypedDict):
     session: SessionState
     group: str

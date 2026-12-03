@@ -10,7 +10,7 @@ from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from zview.api import BY_KEY, Selection, Status
+from zview.api import BY_KEY, Selection, Status, SymbolError
 
 from zview_mcp import __version__, limits
 from zview_mcp import fields as row_fields
@@ -22,6 +22,7 @@ from zview_mcp.answers import (
     SelectAnswer,
     StatusAnswer,
     StepAnswer,
+    SymbolAnswer,
     WaitAnswer,
 )
 from zview_mcp.session import Session
@@ -351,6 +352,27 @@ def zview_reattach() -> StatusAnswer:
     if period is not None:
         core.start(period)
     return _status(session)
+
+
+# The most bytes one symbol read may cover.
+SYMBOL_BYTES = 4096
+
+
+@server.tool()
+def zview_read_symbol(name: str) -> SymbolAnswer:
+    """
+    Read one global variable of the firmware once, now, decoded from its DWARF
+    type, beside the kernel objects zview tracks. 'name' is its symbol, or
+    FILE:NAME, such as 'sensor.c:state', for one of several statics sharing a
+    name. Up to 4096 bytes. Live targets only: a recording holds no such read.
+    It is read on the call, not each frame, so it has no history and no wait.
+    """
+    session = _session()
+    try:
+        symbol = session.core.read_symbol(name, SYMBOL_BYTES)
+    except SymbolError as e:
+        raise ToolError(str(e)) from e
+    return session.answer((), **symbol)
 
 
 # The groups whose rows have a full read, and what it adds to them.
