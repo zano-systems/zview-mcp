@@ -1,0 +1,6 @@
+name: zview-mcp
+
+package-managers:
+  pip:
+    requirement-files:
+      - scripts/requirements.txt
