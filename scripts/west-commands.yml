@@ -1,0 +1,9 @@
+# Copyright (c) 2026 Paulo Santos
+# SPDX-License-Identifier: Apache-2.0
+
+west-commands:
+  - file: scripts/west_commands/zview_mcp_cmd.py
+    commands:
+      - name: zview-mcp
+        class: ZViewMCPCommand
+        help: Serve ZView to an MCP client over stdio
