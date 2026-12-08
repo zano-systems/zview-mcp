@@ -66,15 +66,15 @@ def _rows(session: Session, group: str) -> list:
 
 
 def _catalog(group: str) -> list[dict]:
-    """zview's fields for ``group``, with a heap's chunks as this server folds them."""
+    """zview's fields for ``group``, with a chunk map as this server folds it."""
     entries = _kind(group).catalog()
     for entry in entries:
-        if group == "heaps" and entry["name"] == "chunks":
+        if entry["name"] == "chunks":
             entry["type"] = "list[list] | None"
             entry["meaning"] = (
                 "The chunk map in address order as [used, size, count] runs of neighbouring "
                 "chunks alike, each size in bytes with its header. Null unless zview_detail "
-                "reads the heap."
+                "reads the row in full."
             )
     return entries
 
@@ -84,10 +84,24 @@ def _check(group: str, fields: list[str] | None) -> None:
 
 
 def _json(kind, info) -> dict:
-    """A row as zview writes it, with a heap's chunk map folded into runs."""
+    """A row as zview writes it, with a chunk map folded into runs."""
     row = kind.to_json(info)
     if row.get("chunks"):
         row["chunks"] = row_fields.runs(row["chunks"])
+    return row
+
+
+def _named_row(session: Session, group: str, name: str):
+    """
+    The latest row of ``group`` named ``name``, after the first frame of a live
+    poll just started, or ``ToolError`` if the selection reads none.
+    """
+    core = session.core
+    if core.is_live and core.is_polling and session.pump.frames == 0:
+        session.pump.wait_for_frame(0, timeout=2.0)
+    row = next((info for info in _rows(session, group) if info.name == name), None)
+    if row is None:
+        raise ToolError(f"No row {name} in {group} that the selection reads.")
     return row
 
 
@@ -101,6 +115,7 @@ def _status(session: Session) -> StatusAnswer:
         frames_read=session.pump.frames,
         period_s=core.period,
         usage_window=core.usage_window,
+        detail_fields={key: list(fields) for key, fields in core.detail_fields.items()},
     )
 
 
@@ -193,8 +208,9 @@ def zview_rows(
     mem_slabs, workqs, timers) as zview reads them. 'match' narrows them with a
     pattern line without changing what is read. 'fields' keeps only those fields,
     dotted for nested ones such as runtime.cpu, and 'line' and 'glance' for
-    zview's summary. Rows the selection does not read are not listed. A heap's
-    'chunks' is null until zview_detail reads it in full.
+    zview's summary. Rows the selection does not read are not listed. Fields a
+    full read fills, which zview_status lists, are null until zview_detail
+    reads the row.
     """
     session = _session()
     kind = _kind(group)
@@ -226,9 +242,7 @@ def zview_history(
     kind = _kind(group)
     _check(group, fields)
     count, clamped = limits.HISTORY.apply(last)
-    row = next((info for info in _rows(session, group) if info.name == name), None)
-    if row is None:
-        raise ToolError(f"No row {name} in {group} that the selection reads.")
+    row = _named_row(session, group, name)
     samples = [_json(kind, info) for info in session.core.frames.of(group, row.address)]
     shown = [row_fields.trim(sample, fields) for sample in samples[-int(count) :]]
     held = {"last": int(count)} if clamped else None
@@ -393,31 +407,22 @@ def zview_read_symbol(name: str) -> SymbolAnswer:
     return session.answer((), **symbol)
 
 
-# The groups whose rows have a full read, and what it adds to them.
-DETAILED = {"heaps": "chunks"}
-
-
 @server.tool()
 def zview_detail(group: str, name: str | None = None) -> DetailAnswer:
     """
-    Read one row in full from the next frame on, as zview's detail views do, or
-    none with no name. Only heaps have one: their 'chunks' field, the chunk map
-    in address order as [used, size, count] runs of neighbouring chunks alike.
-    A chunk's size is in bytes and includes its header, while the heap's
-    free_bytes and allocated_bytes leave headers out. A full read costs one
-    large read per frame, so one row at a time. A live target answers once a
-    frame carrying it is in, so the rows read next already have it. A recording
-    reads every heap in full anyway.
+    Read one row of a group in full from the next frame on, as zview's detail
+    views do, or none of the group with no name. zview_status lists the groups
+    that have a full read and the fields it fills, and zview_catalog says what
+    those fields mean. A full read costs one large read per frame, so one row
+    at a time. A live target answers once a frame carrying it is in, so the
+    rows read next already have it. A recording reads every row in full anyway.
     """
     session = _session()
-    if group not in DETAILED:
-        raise ToolError(f"Only {', '.join(DETAILED)} have a full read, not {group}.")
-    address = None
-    if name is not None:
-        row = next((info for info in _rows(session, group) if info.name == name), None)
-        if row is None:
-            raise ToolError(f"No row {name} in {group} that the selection reads.")
-        address = row.address
+    detailed = session.core.detail_fields
+    if group not in detailed:
+        found = ", ".join(detailed) or "none of this build's groups"
+        raise ToolError(f"{group} has no full read. Groups with one: {found}.")
+    address = None if name is None else _named_row(session, group, name).address
 
     taken = session.pump.frames
     session.core.detail(group, address)

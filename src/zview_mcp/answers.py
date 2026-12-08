@@ -43,6 +43,10 @@ class StatusAnswer(TypedDict):
             "over. 1 on a recording made before zview summed them."
         ),
     ]
+    detail_fields: Annotated[
+        dict[str, list[str]],
+        Field(description="The groups zview_detail takes, and the fields its full read fills."),
+    ]
     clamped: NotRequired[dict[str, float]]
 
 
