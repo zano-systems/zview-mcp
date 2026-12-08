@@ -36,20 +36,6 @@ def trim(row: dict, fields: list[str] | None) -> dict:
     return trimmed
 
 
-def runs(chunks: list[dict]) -> list[list]:
-    """
-    A chunk map as ``[used, size, count]`` runs in address order: ``count``
-    neighbouring chunks alike in use and size.
-    """
-    out: list[list] = []
-    for chunk in chunks:
-        if out and out[-1][0] == chunk["used"] and out[-1][1] == chunk["size"]:
-            out[-1][2] += 1
-        else:
-            out.append([chunk["used"], chunk["size"], 1])
-    return out
-
-
 def check(fields: list[str] | None, names: set[str], group: str) -> None:
     """
     Raises ``ToolError`` for a field that is neither one of ``names`` nor a

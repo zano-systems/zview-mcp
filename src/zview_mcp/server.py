@@ -65,30 +65,8 @@ def _rows(session: Session, group: str) -> list:
     return [info for info in latest if kind.listed(info)]
 
 
-def _catalog(group: str) -> list[dict]:
-    """zview's fields for ``group``, with a chunk map as this server folds it."""
-    entries = _kind(group).catalog()
-    for entry in entries:
-        if entry["name"] == "chunks":
-            entry["type"] = "list[list] | None"
-            entry["meaning"] = (
-                "The chunk map in address order as [used, size, count] runs of neighbouring "
-                "chunks alike, each size in bytes with its header. Null unless zview_detail "
-                "reads the row in full."
-            )
-    return entries
-
-
 def _check(group: str, fields: list[str] | None) -> None:
-    row_fields.check(fields, {entry["name"] for entry in _catalog(group)}, group)
-
-
-def _json(kind, info) -> dict:
-    """A row as zview writes it, with a chunk map folded into runs."""
-    row = kind.to_json(info)
-    if row.get("chunks"):
-        row["chunks"] = row_fields.runs(row["chunks"])
-    return row
+    row_fields.check(fields, {entry["name"] for entry in _kind(group).catalog()}, group)
 
 
 def _named_row(session: Session, group: str, name: str):
@@ -171,7 +149,7 @@ def zview_catalog(group: str | None = None) -> CatalogAnswer:
     the non-idle cycles, not of all cycles. Needs no open target.
     """
     groups = list(BY_KEY) if group is None else [_kind(group).key]
-    return {"groups": {key: _catalog(key) for key in groups}}
+    return {"groups": {key: _kind(key).catalog() for key in groups}}
 
 
 @server.tool()
@@ -218,7 +196,7 @@ def zview_rows(
     count, clamped = limits.ROWS.apply(limit)
     narrowed = None if match is None else Selection().with_pattern_line(match)
     rows = [
-        _json(kind, info)
+        kind.to_json(info)
         for info in _rows(session, group)
         if narrowed is None or narrowed.reads(group, info.name)
     ]
@@ -243,7 +221,7 @@ def zview_history(
     _check(group, fields)
     count, clamped = limits.HISTORY.apply(last)
     row = _named_row(session, group, name)
-    samples = [_json(kind, info) for info in session.core.frames.of(group, row.address)]
+    samples = [kind.to_json(info) for info in session.core.frames.of(group, row.address)]
     shown = [row_fields.trim(sample, fields) for sample in samples[-int(count) :]]
     held = {"last": int(count)} if clamped else None
     return session.answer((group,), held, group=group, name=name, samples=shown)
@@ -272,7 +250,7 @@ def zview_wait(
     timeout, clamped = limits.WAIT_S.apply(timeout_s)
     condition = Condition(match, field, op, value)
     outcome = wait(
-        session, condition, lambda: [_json(kind, i) for i in _rows(session, group)], timeout
+        session, condition, lambda: [kind.to_json(i) for i in _rows(session, group)], timeout
     )
     held = {"timeout_s": timeout} if clamped else None
     return session.answer(
