@@ -100,6 +100,7 @@ def _status(session: Session) -> StatusAnswer:
         recent_faults=list(session.pump.notices),
         frames_read=session.pump.frames,
         period_s=core.period,
+        usage_window=core.usage_window,
     )
 
 
@@ -293,25 +294,42 @@ def zview_step(frames: int | None = None) -> StepAnswer:
 
 
 @server.tool()
-def zview_poll(running: bool, period_s: float | None = None) -> StatusAnswer:
+def zview_poll(
+    running: bool | None = None,
+    period_s: float | None = None,
+    usage_window: int | None = None,
+) -> StatusAnswer:
     """
-    Start or stop the poll. Live, it reads a frame every 'period_s' seconds
-    (default the period it was opened with, 0 to 10). A recording plays to its
-    end as fast as it can, or pauses.
+    Start or stop the poll, change its period, or the polls the CPU shares are
+    summed over. Live, it reads a frame every 'period_s' seconds (default the
+    period it was opened with, 0 to 10). A recording plays to its end as fast
+    as it can, or pauses. 'usage_window' sums runtime.cpu and
+    runtime.cpu_normalized over that many polls, 1 to 64, weighted by cycles:
+    wider smooths a thread that runs in bursts. Left out, each stays as it is.
     """
     session = _session()
     core = session.core
-    period, clamped = limits.PERIOD_S.apply(period_s)
-    if period_s is None and core.period is not None:
-        period = core.period
-    if not core.is_live:
-        period = 0.0
-    core.stop()
-    if running:
-        core.start(period)
+    clamped = {}
+    if usage_window is not None:
+        polls, was_clamped = limits.USAGE_WINDOW.apply(usage_window)
+        core.usage_window = int(polls)
+        if was_clamped:
+            clamped["usage_window"] = polls
+    if running is not None or period_s is not None:
+        period, was_clamped = limits.PERIOD_S.apply(period_s)
+        if was_clamped:
+            clamped["period_s"] = period
+        if period_s is None and core.period is not None:
+            period = core.period
+        if not core.is_live:
+            period = 0.0
+        keep_running = core.is_polling if running is None else running
+        core.stop()
+        if keep_running:
+            core.start(period)
     status = _status(session)
     if clamped:
-        status["clamped"] = {"period_s": period}
+        status["clamped"] = clamped
     return status
 
 

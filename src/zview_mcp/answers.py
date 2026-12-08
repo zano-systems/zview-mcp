@@ -36,6 +36,14 @@ class StatusAnswer(TypedDict):
     recent_faults: list[str]
     frames_read: int
     period_s: float | None
+    usage_window: Annotated[
+        int,
+        Field(
+            description="The polls runtime.cpu and runtime.cpu_normalized sum their cycles "
+            "over. 1 on a recording made before zview summed them."
+        ),
+    ]
+    clamped: NotRequired[dict[str, float]]
 
 
 class SelectAnswer(TypedDict):
